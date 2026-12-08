@@ -93,7 +93,10 @@ async function notifyRequest(doc) {
         body: `${bags} bag${bags > 1 ? "s" : ""} at ${req.hospital}, ${req.upazila}, ${req.district}`,
       },
       data: { requestId: doc.id, type: "blood_request" },
-      android: { priority: "high" },
+      android: {
+        priority: "high",
+        notification: { channelId: "blood_requests", sound: "default" },
+      },
     };
     for (let i = 0; i < tokens.length; i += 500) {
       const batch = tokens.slice(i, i + 500);
