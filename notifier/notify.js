@@ -136,6 +136,53 @@ async function expireOld() {
   if (old.length) console.log(`Expired ${old.length} old request(s)`);
 }
 
+// Tell the requester when donors accept (checked on every run, no extra index needed)
+async function notifyAccepts() {
+  const since = new Date(Date.now() - EXPIRE_AFTER_DAYS * 86400000);
+  const recent = await db.collection("requests").where("createdAt", ">", since).get();
+  for (const doc of recent.docs) {
+    const req = doc.data();
+    const total = Number(req.acceptedCount) || 0;
+    const done = Number(req.acceptNotifiedCount) || 0;
+    if (total <= done) continue;
+    try {
+      const resSnap = await doc.ref.collection("responses").get();
+      const fresh = resSnap.docs.filter(
+        (r) => ["accepted", "donated"].includes(r.data().status) && !r.data().requesterNotified
+      );
+      const requester = await db.collection("users").doc(req.requesterId).get();
+      const token = requester.exists ? requester.data().fcmToken : null;
+      for (const r of fresh) {
+        if (token) {
+          const donor = await db.collection("users").doc(r.id).get();
+          const first = ((donor.exists && donor.data().name) || "A donor").split(" ")[0];
+          try {
+            await admin.messaging().send({
+              token,
+              notification: {
+                title: "A donor accepted your request",
+                body: `${first} can donate ${req.bloodGroup} blood at ${req.hospital}. Open BloodLink to contact them.`,
+              },
+              data: { requestId: doc.id, type: "request_accepted" },
+              android: {
+                priority: "high",
+                notification: { channelId: "blood_requests", sound: "default" },
+              },
+            });
+          } catch (e) {
+            console.error(`Accept push failed for ${doc.id}:`, e.message);
+          }
+        }
+        await r.ref.update({ requesterNotified: true });
+      }
+      await doc.ref.update({ acceptNotifiedCount: total });
+      console.log(`Request ${doc.id}: ${fresh.length} accept notification(s)`);
+    } catch (e) {
+      console.error(`Accepts for ${doc.id} failed:`, e.message);
+    }
+  }
+}
+
 (async () => {
   const pending = await db
     .collection("requests")
@@ -150,6 +197,7 @@ async function expireOld() {
       console.error(`Request ${doc.id} failed:`, e.message);
     }
   }
+  await notifyAccepts();
   await expireOld();
 })().catch((e) => {
   console.error(e);
